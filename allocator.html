@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>庫存分配系統 - 修正版</title>
+    <style>
+        body { font-family: "PingFang TC", "Microsoft JhengHei", sans-serif; background-color: #f4f6f9; margin: 20px; }
+        .card { max-width: 850px; margin: auto; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        h2 { color: #1a73e8; border-bottom: 2px solid #e8f0fe; padding-bottom: 10px; margin-top: 0; }
+        .setup-section { background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 15px; border: 1px solid #eef0f2; }
+        .row-input { display: flex; gap: 8px; margin-bottom: 8px; }
+        input { padding: 10px; border: 1px solid #ccc; border-radius: 4px; outline: none; }
+        input[type="number"] { width: 110px; }
+        input[type="text"] { flex-grow: 1; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #eee; padding: 12px; text-align: center; }
+        th { background-color: #1a73e8; color: white; }
+        .btn { cursor: pointer; border: none; border-radius: 4px; padding: 8px 15px; transition: 0.2s; font-weight: bold; }
+        .btn-add { background: #34a853; color: white; margin-top: 5px; }
+        .btn-del { background: #ea4335; color: white; }
+        .btn-calc { background: #1a73e8; color: white; width: 100%; font-size: 1.1em; margin-top: 15px; padding: 12px; }
+        .mode-switch { background: #fff3e0; padding: 12px; border-radius: 8px; display: flex; align-items: center; gap: 10px; border: 1px solid #ffe0b2; margin: 15px 0; }
+        .result-val { font-weight: bold; color: #d93025; font-size: 1.1em; }
+        .summary { margin-top: 20px; padding: 15px; background: #e8f0fe; border-radius: 8px; font-weight: bold; display: flex; justify-content: space-between; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2>📦 庫存比例分配器 (穩定修正版)</h2>
+    
+    <div class="setup-section">
+        <label><strong>1. 商品總庫存 (瓶): </strong></label>
+        <input type="number" id="globalInventory" value="2000">
+        
+        <div class="mode-switch">
+            <input type="checkbox" id="maximizeMode" checked>
+            <label for="maximizeMode">
+                <strong>最大化分配模式</strong><br>
+                <small style="color: #666;">(比例分配完後，將剩餘瓶數由大到小自動湊成組合，不留餘數)</small>
+            </label>
+        </div>
+    </div>
+
+    <div class="setup-section">
+        <strong>2. 設定規格與銷量權重:</strong>
+        <div id="inputList" style="margin-top: 10px;">
+            <div class="row-input">
+                <input type="text" class="p-name" value="10入組">
+                <input type="number" class="p-unit" value="10" placeholder="入數">
+                <input type="number" class="p-sales" value="1100" placeholder="銷量">
+                <button class="btn btn-del" onclick="this.parentElement.remove()">刪除</button>
+            </div>
+            <div class="row-input">
+                <input type="text" class="p-name" value="2入組">
+                <input type="number" class="p-unit" value="2" placeholder="入數">
+                <input type="number" class="p-sales" value="13000" placeholder="銷量">
+                <button class="btn btn-del" onclick="this.parentElement.remove()">刪除</button>
+            </div>
+            <div class="row-input">
+                <input type="text" class="p-name" value="1入組">
+                <input type="number" class="p-unit" value="1" placeholder="入數">
+                <input type="number" class="p-sales" value="1500" placeholder="銷量">
+                <button class="btn btn-del" onclick="this.parentElement.remove()">刪除</button>
+            </div>
+        </div>
+        <button class="btn btn-add" onclick="addRow()">+ 新增規格</button>
+    </div>
+
+    <button class="btn btn-calc" onclick="processAllocation()">立即計算</button>
+
+    <table>
+        <thead>
+            <tr>
+                <th>組合名稱</th>
+                <th>入數</th>
+                <th>比例分配 (組)</th>
+                <th>最終分配 (組)</th>
+                <th>消耗瓶數</th>
+            </tr>
+        </thead>
+        <tbody id="resultBody"></tbody>
+    </table>
+
+    <div class="summary">
+        <span>總消耗瓶數: <span id="totalConsumed">0</span> / <span id="targetStockDisplay">0</span></span>
+        <span>剩餘瓶數: <span id="leftOver">0</span></span>
+    </div>
+</div>
+
+<script>
+    function addRow() {
+        const div = document.createElement('div');
+        div.className = 'row-input';
+        div.innerHTML = `
+            <input type="text" class="p-name" placeholder="組合名稱" value="新規格">
+            <input type="number" class="p-unit" placeholder="入數" value="1">
+            <input type="number" class="p-sales" placeholder="銷量" value="0">
+            <button class="btn btn-del" onclick="this.parentElement.remove()">刪除</button>
+        `;
+        document.getElementById('inputList').appendChild(div);
+    }
+
+    function processAllocation() {
+        const totalStock = parseInt(document.getElementById('globalInventory').value) || 0;
+        const isMaximize = document.getElementById('maximizeMode').checked;
+        document.getElementById('targetStockDisplay').innerText = totalStock;
+
+        const names = document.getElementsByClassName('p-name');
+        const units = document.getElementsByClassName('p-unit');
+        const sales = document.getElementsByClassName('p-sales');
+        
+        let products = [];
+        let totalSales = 0;
+        for (let i = 0; i < names.length; i++) {
+            let s = parseFloat(sales[i].value) || 0;
+            products.push({
+                name: names[i].value,
+                unit: parseInt(units[i].value) || 1,
+                sales: s,
+                basePacks: 0,
+                finalPacks: 0
+            });
+            totalSales += s;
+        }
+
+        // 排序：入數大到小
+        products.sort((a, b) => b.unit - a.unit);
+
+        let remaining = totalStock;
+
+        // 第一階段：基礎比例分配
+        products.forEach((p) => {
+            if (totalSales > 0) {
+                let share = p.sales / totalSales;
+                let idealBottles = totalStock * share;
+                p.basePacks = Math.floor(idealBottles / p.unit);
+                p.finalPacks = p.basePacks;
+                remaining -= (p.finalPacks * p.unit);
+            }
+        });
+
+        // 第二階段：最大化分配 (填補餘數)
+        if (isMaximize && remaining > 0) {
+            products.forEach(p => {
+                if (remaining >= p.unit) {
+                    let extra = Math.floor(remaining / p.unit);
+                    p.finalPacks += extra;
+                    remaining -= (extra * p.unit);
+                }
+            });
+        }
+
+        // 渲染
+        let resultHtml = '';
+        let totalUsed = 0;
+        products.forEach(p => {
+            let consumed = p.finalPacks * p.unit;
+            totalUsed += consumed;
+            resultHtml += `<tr>
+                <td>${p.name}</td>
+                <td>${p.unit}</td>
+                <td>${p.basePacks}</td>
+                <td class="result-val">${p.finalPacks}</td>
+                <td>${consumed}</td>
+            </tr>`;
+        });
+
+        document.getElementById('resultBody').innerHTML = resultHtml;
+        document.getElementById('totalConsumed').innerText = totalUsed;
+        document.getElementById('leftOver').innerText = remaining;
+    }
+
+    window.onload = processAllocation;
+</script>
+</body>
+</html>
